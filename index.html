@@ -440,22 +440,22 @@ const STICKERS = [
   { id:'oa',      name:'OA 심볼', src:'parts/oa.webp' },                                           // 흰색 고정
   // ── 레진: 매끈하고 불투명한 레진 파츠
   // tint:true = 흰색 원본에 고른 색을 입히고, 하이라이트는 하얗게 남겨요. ref = 원본 몸통의 평균 밝기
-  // hi = 하얗게 남길 광택 기준, base = 처음 붙일 때 크기 배율
-  { id:'ribbon',  name:'리본',      src:'parts/ribbon.webp',  tint:true, ref:.89 },
-  { id:'ribbon2', name:'매듭 리본', src:'parts/ribbon2.webp', tint:true, ref:.85 },
-  { id:'ribbon3', name:'롱 리본',   src:'parts/ribbon3.webp', tint:true, ref:.87 },
-  { id:'star',    name:'별', src:'parts/star.webp', tint:true, ref:.81, hi:.06 },
-  { id:'note',    name:'음표', src:'parts/note.webp', tint:true, ref:.84 },
-  { id:'button',  name:'단추', src:'parts/button.webp', tint:true, ref:.84 },
-  { id:'letter',  name:'편지', src:'parts/letter.webp', tint:true, ref:.89, hi:.1, base:1.3 },
-  { id:'cloud',   name:'구름', src:'parts/cloud.webp', tint:true, ref:.90 },
-  { id:'wing',    name:'날개', src:'parts/wing.webp', tint:true, ref:.87 },
-  { id:'feather', name:'깃털', src:'parts/feather.webp', tint:true, ref:.80, hi:.08, base:1.3 },
-  { id:'rose',    name:'장미', src:'parts/rose.webp', tint:true, ref:.85, hi:.08 },
+  // hi = 하얗게 남길 광택 기준, base = 처음 붙일 때 크기 배율, gloss = 광택 세기 (.9 = 원본보다 10% 약하게)
+  { id:'ribbon',  name:'리본',      src:'parts/ribbon.webp',  tint:true, ref:.89, gloss:.9 },
+  { id:'ribbon2', name:'매듭 리본', src:'parts/ribbon2.webp', tint:true, ref:.85, gloss:.9 },
+  { id:'ribbon3', name:'롱 리본',   src:'parts/ribbon3.webp', tint:true, ref:.87, gloss:.9 },
+  { id:'star',    name:'별', src:'parts/star.webp', tint:true, ref:.81, hi:.06, gloss:.9 },
+  { id:'note',    name:'음표', src:'parts/note.webp', tint:true, ref:.84, gloss:.9 },
+  { id:'button',  name:'단추', src:'parts/button.webp', tint:true, ref:.84, gloss:.9 },
+  { id:'letter',  name:'편지', src:'parts/letter.webp', tint:true, ref:.89, hi:.1, base:1.3, gloss:.9 },
+  { id:'cloud',   name:'구름', src:'parts/cloud.webp', tint:true, ref:.90, gloss:.9 },
+  { id:'wing',    name:'날개', src:'parts/wing.webp', tint:true, ref:.87, gloss:.9 },
+  { id:'feather', name:'깃털', src:'parts/feather.webp', tint:true, ref:.80, hi:.08, base:1.3, gloss:.9 },
+  { id:'rose',    name:'장미', src:'parts/rose.webp', tint:true, ref:.85, hi:.08, gloss:.9 },
   // only:'white' = 하얀 꽃잎만 색이 바뀌고 노란 가운데는 그대로 / only:'red' = 빨간 열매만 바뀌고 꼭지·잎은 그대로
-  { id:'daisy',   name:'데이지', src:'parts/daisy.webp', tint:true, ref:.87, only:'white' },
-  { id:'cherry',  name:'체리', src:'parts/cherry.webp', tint:true, only:'red', vref:.82 },
-  { id:'rainbow', name:'무지개', src:'parts/rainbow.webp' },                          // 색 고정
+  { id:'daisy',   name:'데이지', src:'parts/daisy.webp', tint:true, ref:.87, only:'white', gloss:.9 },
+  { id:'cherry',  name:'체리', src:'parts/cherry.webp', tint:true, only:'red', vref:.82, gloss:.9 },
+  { id:'rainbow', name:'무지개', src:'parts/rainbow.webp', gloss:.9 },                          // 색 고정
   // ── 진주: 은은한 진주광을 살리려고 hi를 높게
   { id:'pearlheart', name:'진주 하트', src:'parts/pearlheart.webp', tint:true, ref:.80, hi:.11, depth:1.3 },
   { id:'pearlbow', name:'진주 리본', src:'parts/pearlbow.webp', tint:true, ref:.76, hi:.11, depth:1.3, base:1.4 },
@@ -566,7 +566,7 @@ function tintedRaw(sid, color){
       const wR = Math.max(0, Math.min(1, (45 - dist)/15));                          // 빨강 계열만 바꿔요
       if(!wR) continue;
       const sh = Math.min(1.08, (mx/255)/VREF), w = mn/mx;
-      const hl = Math.max(0, Math.min(1, (w - .3)/.3)), h = hl*hl*(3-2*hl);        // 분홍빛 하이라이트는 하얗게
+      const hl = Math.max(0, Math.min(1, (w - .3)/.3)), h = hl*hl*(3-2*hl)*(P.gloss || 1);        // 분홍빛 하이라이트는 하얗게
       d[i]   = r  + (Math.min(255, tr*sh*(1-h) + 255*h) - r )*wR;
       d[i+1] = gg + (Math.min(255, tg*sh*(1-h) + 255*h) - gg)*wR;
       d[i+2] = b  + (Math.min(255, tb*sh*(1-h) + 255*h) - b )*wR;
@@ -600,7 +600,7 @@ function tintedRaw(sid, color){
     const o0 = d[i], o1 = d[i+1], o2 = d[i+2];
     const L = (d[i]*.3 + d[i+1]*.59 + d[i+2]*.11)/255;
     const sh = Math.max(.25, Math.min(1.04, 1 - (REF - L)*DEPTH));                   // 그늘은 조금 더 깊게
-    const hl = Math.max(0, Math.min(1, (L - REF - HI)/HW)); const h = hl*hl*(3-2*hl);   // 하이라이트
+    const hl = Math.max(0, Math.min(1, (L - REF - HI)/HW)); const h = hl*hl*(3-2*hl)*(P.gloss || 1);   // 하이라이트
     d[i]   = Math.min(255, tr*sh*(1-h) + 255*h);
     d[i+1] = Math.min(255, tg*sh*(1-h) + 255*h);
     d[i+2] = Math.min(255, tb*sh*(1-h) + 255*h);
@@ -623,7 +623,18 @@ STICKERS.forEach(s=>{
   img.onload = ()=>{
     const w = img.naturalWidth || 320, h = img.naturalHeight || 320, k = Math.min(1, 640/Math.max(w,h));
     const c = document.createElement('canvas'); c.width = Math.round(w*k); c.height = Math.round(h*k);
-    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const cg = c.getContext('2d'); cg.drawImage(img, 0, 0, c.width, c.height);
+    if(s.gloss && s.gloss < 1){   // 유광 파츠: 몸통보다 밝게 빛나는 부분을 조금 눌러서 광택을 약하게
+      try{
+        const im = cg.getImageData(0, 0, c.width, c.height), d = im.data, REF = s.ref || .85, k = 1 - s.gloss;
+        for(let i=0;i<d.length;i+=4){
+          if(!d[i+3]) continue;
+          const L = (d[i]*.3 + d[i+1]*.59 + d[i+2]*.11)/255; if(L <= REF) continue;
+          const f = (L - (L - REF)*k)/L; d[i] *= f; d[i+1] *= f; d[i+2] *= f;
+        }
+        cg.putImageData(im, 0, 0);
+      }catch(_){}
+    }
     stickerImgs[s.id] = c; tintCache.clear(); draw(); scheduleGrid();
   };
   img.src = s.src; stickerImgs[s.id] = img;
