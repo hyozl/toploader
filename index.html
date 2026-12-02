@@ -117,7 +117,7 @@ button{cursor:pointer}
   display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:24px;align-items:start;
 }
 .work{min-width:0;display:flex;flex-direction:column;align-items:center;gap:10px}
-.stage{position:relative;overflow:hidden;width:100%;height:calc(100dvh - 110px);min-height:440px;max-height:980px;display:flex;align-items:center;justify-content:center}
+.stage{position:relative;touch-action:none;overflow:hidden;width:100%;height:calc(100dvh - 110px);min-height:440px;max-height:980px;display:flex;align-items:center;justify-content:center}
 .stage.drop::after{content:"";position:absolute;inset:8px;border:2px dashed var(--accent);border-radius:24px;pointer-events:none}
 #cv{display:block;flex:none;position:relative;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;filter:drop-shadow(0 16px 22px rgba(70,50,110,.12))}
 .empty{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);text-align:center;white-space:nowrap;pointer-events:none;color:var(--muted);font-size:14px;line-height:1.6}
@@ -1425,27 +1425,41 @@ function layoutView(sharp){
     cv.width = Math.round(cssW*d); cv.height = Math.round(cssH*d);
     viewScale = cv.width / LW;
   }
-  // 탑로더가 화면 밖으로 다 나가지 않게
-  const mx = Math.max(0, (cssW - stage.clientWidth)/2 + 40), my = Math.max(0, (cssH - stage.clientHeight)/2 + 40);
-  if(view.z <= 1.001){ view.x = 0; view.y = 0; }
-  view.x = clamp(view.x, -mx, mx); view.y = clamp(view.y, -my, my);
+  clampView();
   // transform 대신 위치로 옮겨요 (아이폰에서 transform+그림자 조합이 캔버스를 흐리게 그려서)
   cv.style.left = Math.round(view.x) + 'px'; cv.style.top = Math.round(view.y + TB/2) + 'px';
+  cv.style.transform = ''; laid = { z:view.z, x:view.x, y:view.y };
   $('zoomLabel').textContent = Math.round(view.z*100) + '%';
   $('zoomFitBtn').hidden = view.z <= 1.001;
   $('zoomOutBtn').disabled = view.z <= ZMIN + .001; $('zoomInBtn').disabled = view.z >= ZMAX - .001;
   draw();
 }
 function fit(){ layoutView(true); }
+// 탑로더가 화면 밖으로 다 나가지 않게 (확대한 만큼만 움직일 수 있어요)
+function clampView(){
+  const w = LW*baseK*view.z, h = LH*baseK*view.z;
+  const mx = Math.max(0, (w - stage.clientWidth)/2 + 40), my = Math.max(0, (h - stage.clientHeight)/2 + 40);
+  if(view.z <= 1.001){ view.x = 0; view.y = 0; }
+  view.x = clamp(view.x, -mx, mx); view.y = clamp(view.y, -my, my);
+}
+// 손가락으로 확대·이동하는 동안엔 다시 그리지 않고 그림을 통째로 늘리고 옮겨서 부드럽게 (손을 떼면 선명하게 다시 그려요)
+let laid = { z:1, x:0, y:0 }, commitT = 0;
+function liveView(){
+  clampView();
+  const k = view.z/laid.z;
+  cv.style.transform = `translate(${(view.x-laid.x).toFixed(1)}px,${(view.y-laid.y).toFixed(1)}px) scale(${k.toFixed(4)})`;
+  $('zoomLabel').textContent = Math.round(view.z*100) + '%';
+}
+function commitView(){ clearTimeout(commitT); if(Math.abs(view.z-laid.z) > .0005 || Math.abs(view.x-laid.x) > .5 || Math.abs(view.y-laid.y) > .5 || cv.style.transform) layoutView(true); }
 // (cx, cy) 화면 지점을 기준으로 확대해요
-function zoomAt(z, cx, cy, sharp=true){
+function zoomAt(z, cx, cy, sharp=true, lo=ZMIN, hi=ZMAX){
   const r = stage.getBoundingClientRect();
   if(cx == null){ cx = r.left + r.width/2; cy = r.top + r.height/2; }
-  const z0 = view.z; z = clamp(z, ZMIN, ZMAX); const k = z/z0;
+  const z0 = view.z; z = clamp(z, lo, hi); const k = z/z0;
   const scx = r.left + r.width/2, scy = r.top + r.height/2;
   const Cx = scx + view.x, Cy = scy + view.y;
   view.x = (cx - (cx - Cx)*k) - scx; view.y = (cy - (cy - Cy)*k) - scy; view.z = z;
-  layoutView(sharp);
+  if(sharp) layoutView(true); else liveView();
 }
 // 부드럽게 확대·축소 (버튼, 두 번 톡, 맞춤)
 let zoomAnim = 0;
@@ -1540,10 +1554,21 @@ const pts = new Map(), ptsC = new Map(); let drag = null, pinch = null;
 // 안드로이드 휴대폰에서 살짝 진동 (아이폰은 지원하지 않아 조용히 넘어가요)
 const buzz = (ms=8)=>{ try{ if(SFX.isOn() && navigator.vibrate) navigator.vibrate(ms); }catch(_){} };
 let lastTap = { t:0, x:0, y:0 };
-cv.addEventListener('pointerdown', e=>{
-  try{ cv.setPointerCapture(e.pointerId); }catch(_){}
+// 작업대 안의 버튼(실행 취소·확대 등)은 그대로 눌리고, 나머지 빈 곳 어디서든 손가락 동작을 받아요
+const onTool = e => e.target !== cv && !!(e.target.closest && e.target.closest('button,input,label,a,select,textarea,.zoombar,.quick'));
+let selAtDown = null;
+stage.addEventListener('pointerdown', e=>{
+  if(onTool(e)) return;
+  if(e.pointerType === 'mouse' && e.button !== 0) return;
+  try{ stage.setPointerCapture(e.pointerId); }catch(_){}
   const p = toLogical(e); pts.set(e.pointerId, p); ptsC.set(e.pointerId, { x:e.clientX, y:e.clientY });
-  if(pts.size === 2){ startPinch(); drag = null; return; }
+  if(pts.size === 1) selAtDown = selected;
+  if(pts.size === 2){
+    // 한 손가락으로 파츠를 잡자마자 두 번째 손가락이 닿으면 = 확대하려는 것: 살짝 밀린 파츠는 제자리로
+    if(drag && drag.mode === 'move' && drag.moved){ drag.it.x = drag.x0; drag.it.y = drag.y0; draw(); }
+    if(drag && drag.mode === 'move' && selAtDown !== drag.it.id){ selected = selAtDown; syncUI(); draw(); }
+    drag = null; startPinch(); return;
+  }
   if(pts.size > 2) return;
   const sel = getSel();
   if(sel){
@@ -1574,14 +1599,15 @@ cv.addEventListener('pointerdown', e=>{
   else if(view.z > 1.001){ drag = { mode:'pan', cx:e.clientX, cy:e.clientY, x0:view.x, y0:view.y, moved:false }; cv.style.cursor = 'grabbing'; }   // 확대했을 땐 빈 곳을 끌어 화면 이동
   else if(inInner(p) && !hadSel && !state.items.length && !state.strokes.length) drag = { mode:'tap', sx:p.x, sy:p.y, moved:false };   // 아무것도 없는 빈 탑로더를 누를 때만 사진 고르기
 });
-cv.addEventListener('pointermove', e=>{
+stage.addEventListener('pointermove', e=>{
+  if(!pts.has(e.pointerId) && (e.pointerType !== 'mouse' || onTool(e))) return;
   const p = toLogical(e);
   if(pts.has(e.pointerId)){ pts.set(e.pointerId, p); ptsC.set(e.pointerId, { x:e.clientX, y:e.clientY }); }
   if(pinch && pts.size>=2){ doPinch(); return; }
   if(!drag){ hoverCursor(p); return; }
   if(drag.mode==='pan'){
     const c = ptsC.get(e.pointerId) || { x:e.clientX, y:e.clientY };
-    view.x = drag.x0 + c.x - drag.cx; view.y = drag.y0 + c.y - drag.cy; drag.moved = true; layoutView(false); return;
+    view.x = drag.x0 + c.x - drag.cx; view.y = drag.y0 + c.y - drag.cy; drag.moved = true; liveView(); return;
   }
   if(drag.mode==='tap'){ if(Math.hypot(p.x-drag.sx, p.y-drag.sy) > 20*LW/cssW) drag = null; return; }   // 손가락이 미끄러지면 사진 고르기 취소
   else if(drag.mode==='move'){
@@ -1599,24 +1625,37 @@ cv.addEventListener('pointermove', e=>{
   drag.moved = true; draw();
 });
 function endPointer(e){
+  if(!pts.has(e.pointerId)) return;
   pts.delete(e.pointerId); ptsC.delete(e.pointerId);
-  if(pinch){ if(pts.size<2){ if(pinch.view) layoutView(true); else if(pinch.moved) record(); pinch=null; } return; }
+  if(pinch){
+    if(pts.size<2){
+      if(pinch.view){   // 너무 작게 줄였으면 원래 크기로, 거의 원래 크기면 딱 맞춰요
+        if(view.z < 1.12) zoomTo(1); else if(view.z > ZMAX) zoomTo(ZMAX); else commitView();
+        drag = null; pts.clear(); ptsC.clear();   // 남은 한 손가락이 화면을 휙 끌지 않게
+      } else if(pinch.moved) record();
+      pinch=null;
+    }
+    return;
+  }
   if(drag){
     if(drag.mode==='tap'){ drag = null; if(e.type==='pointerup' && performance.now() - (window.__pickAt||0) > 800){ window.__pickAt = performance.now(); $('fileIn').click(); } return; }
-    if(drag.mode==='pan'){ drag = null; cv.style.cursor = ''; return; }
+    if(drag.mode==='pan'){ drag = null; cv.style.cursor = ''; commitView(); return; }
     if(drag.mode==='move' && drag.moved) SFX.pop(480, .13);
     if(drag.moved) record();
     drag = null;
   }
 }
-cv.addEventListener('pointerup', endPointer);
+stage.addEventListener('pointerup', endPointer);
 cv.addEventListener('dblclick', e=>{   // 마우스로 빈 곳 두 번 클릭 = 확대/원래대로
   const p = toLogical(e);
   if(hitItem(p) || (images[state.photo.id] && curTab === 'photo')) return;
   if(view.z > 1.05) zoomReset(); else zoomTo(2.2, e.clientX, e.clientY);
 });
-cv.addEventListener('pointercancel', endPointer);
-cv.addEventListener('lostpointercapture', e=>{ if(pts.has(e.pointerId)) endPointer(e); });
+stage.addEventListener('pointercancel', endPointer);
+stage.addEventListener('lostpointercapture', e=>{ if(pts.has(e.pointerId)) endPointer(e); });
+// 휴대폰 브라우저가 화면 전체를 확대해 버리지 않게 (아이폰 사파리는 user-scalable 설정을 무시해요)
+['gesturestart','gesturechange','gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive:false }));
+stage.addEventListener('touchmove', e => { if(e.touches.length > 1) e.preventDefault(); }, { passive:false });
 
 function hoverCursor(p){
   const sel = getSel();
@@ -1629,7 +1668,7 @@ function hoverCursor(p){
 function normRot(r){ r = ((r+180)%360+360)%360-180; return Math.abs(r)<3 ? 0 : Math.round(r); }
 function startPinch(){
   const [a,b] = [...pts.values()], sel = getSel();
-  const mid = { x:(a.x+b.x)/2, y:(a.y+b.y)/2 }, onSel = sel && [a, b, mid].some(q => hitItem(q) === sel);
+  const mid = { x:(a.x+b.x)/2, y:(a.y+b.y)/2 }, onSel = sel && sel.id === selAtDown && [a, b, mid].some(q => hitItem(q) === sel);   // 미리 골라 둔 파츠 위에서만 파츠 크기, 나머지는 화면 확대
   if(!onSel){   // 선택한 것 밖에서 두 손가락 = 화면 확대·이동
     const [ca, cb] = [...ptsC.values()];
     pinch = { view:true, d0: Math.hypot(cb.x-ca.x, cb.y-ca.y) || 1, m0: { x:(ca.x+cb.x)/2, y:(ca.y+cb.y)/2 }, z0: view.z, x0: view.x, y0: view.y };
@@ -1641,9 +1680,9 @@ function doPinch(){
   if(pinch.view){
     const [ca, cb] = [...ptsC.values()], m = { x:(ca.x+cb.x)/2, y:(ca.y+cb.y)/2 };
     view.z = pinch.z0; view.x = pinch.x0; view.y = pinch.y0;
-    const z = clamp(pinch.z0 * Math.hypot(cb.x-ca.x, cb.y-ca.y)/pinch.d0, ZMIN, ZMAX);
-    zoomAt(z, pinch.m0.x, pinch.m0.y, false);
-    view.x += m.x - pinch.m0.x; view.y += m.y - pinch.m0.y; layoutView(false);
+    const z = pinch.z0 * Math.hypot(cb.x-ca.x, cb.y-ca.y)/pinch.d0;
+    zoomAt(z, pinch.m0.x, pinch.m0.y, false, ZMIN*.8, ZMAX*1.15);   // 끝에서 살짝 더 늘어났다가 손을 떼면 제자리로
+    view.x += m.x - pinch.m0.x; view.y += m.y - pinch.m0.y; liveView();
     return;
   }
   const [a,b] = [...pts.values()], f = Math.hypot(b.x-a.x,b.y-a.y)/pinch.d0;
@@ -1653,9 +1692,9 @@ function doPinch(){
 }
 let wheelT = 0;
 cv.addEventListener('wheel', e=>{
-  if(e.ctrlKey || e.metaKey){ e.preventDefault(); zoomAt(view.z * Math.exp(-e.deltaY*.01), e.clientX, e.clientY); return; }
+  if(e.ctrlKey || e.metaKey){ e.preventDefault(); zoomAt(view.z * Math.exp(-e.deltaY*.01), e.clientX, e.clientY, false); clearTimeout(commitT); commitT = setTimeout(commitView, 180); return; }
   const sel = getSel();
-  if(!sel && !(images[state.photo.id] && curTab === 'photo')){ e.preventDefault(); zoomAt(view.z * Math.exp(-e.deltaY*.002), e.clientX, e.clientY); clearTimeout(wheelT); wheelT = setTimeout(zoomHint, 300); return; }   // 마우스 휠 = 화면 확대·축소
+  if(!sel && !(images[state.photo.id] && curTab === 'photo')){ e.preventDefault(); zoomAt(view.z * Math.exp(-e.deltaY*.002), e.clientX, e.clientY, false); clearTimeout(commitT); commitT = setTimeout(commitView, 180); clearTimeout(wheelT); wheelT = setTimeout(zoomHint, 300); return; }   // 마우스 휠 = 화면 확대·축소
   e.preventDefault();
   const f = Math.exp(-e.deltaY*.0015);
   if(sel) sel.scale = clamp(sel.scale*f,MIN_SCALE,4);
@@ -2257,11 +2296,16 @@ function openExternal(){
 }
 function inAppHow(){ return /iPhone|iPad|iPod/i.test(UA) ? '오른쪽 위나 아래의 ··· 메뉴에서 "Safari로 열기"를 눌러 주세요.' : '··· 메뉴에서 "다른 브라우저로 열기"를 눌러 주세요.'; }
 if(IN_APP){
-  $('inappMsg').textContent = IN_APP + ' 안에서 열려서 사진 저장이 안 될 수 있어요. ' + (canOpenExternal() ? '' : inAppHow());
+  $('inappMsg').textContent = IN_APP + ' 안에서는 사진 저장이 안 될 수 있어요. 꾸미기 전에 다른 브라우저로 열어 주세요. ' + (canOpenExternal() ? '' : inAppHow());
   $('inappOpen').hidden = !canOpenExternal();
   $('inapp').hidden = false;
   $('inappOpen').addEventListener('click', openExternal);
   $('inappClose').addEventListener('click', ()=> $('inapp').hidden = true);
+  // 갤럭시·카톡: 꾸미기 전에 바로 바깥 브라우저로 넘겨요. 저장할 때 넘어가면 꾸민 게 사라지니까 처음에 한 번만.
+  if(canOpenExternal()){
+    let tried = false; try{ tried = sessionStorage.getItem('tg_ext') === '1'; sessionStorage.setItem('tg_ext', '1'); }catch(_){}
+    if(!tried) setTimeout(openExternal, 300);
+  }
 }
 let modalUrl = null;
 let saved = null;
@@ -2284,7 +2328,7 @@ function fallbackSave(blob, name){
     : IS_IOS ? (canShare ? '"저장하기" → "이미지 저장"을 누르면 사진첩에 들어가요.' : '위 이미지를 길게 눌러 "사진 앱에 저장"을 눌러 주세요.')
     : '"저장하기"를 누르면 갤러리에 저장돼요.';
   if(IN_APP){   // 앱 안 브라우저: 이미지를 길게 눌러 저장할 수 있게 data 주소로 보여 주고, 바깥 브라우저 안내
-    $('modalNote').textContent = '이미지를 길게 눌러 저장해 주세요. 안 되면 ' + (canOpenExternal() ? '"브라우저로 열기"를 누른 뒤 다시 저장해 주세요.' : inAppHow());
+    $('modalNote').textContent = '이미지를 길게 눌러 저장해 주세요. 다른 브라우저로 옮기면 꾸민 게 사라지니, 저장이 안 될 때만 옮겨 주세요.';
     const fr = new FileReader(); fr.onload = ()=>{ $('modalImg').src = fr.result; }; fr.readAsDataURL(blob);
     $('inappOpen2').hidden = !canOpenExternal();
   } else $('modalImg').src = modalUrl;
